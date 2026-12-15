@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
+  Alert,
   FlatList,
   Image,
   Platform,
@@ -17,8 +18,44 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const CLAU_RECORDATORIS = 'recordatoris';
 const CLAU_COMPLETATS = 'completats';
 const CLAU_APARENCA = 'aparenca';
+const CLAU_ORDRE = 'ordre';
 
-// Cada recordatori té aquesta forma: { id: '1734300000000', nom: 'Beure aigua', hora: '08:00' }
+// Maneres d'ordenar la llista. "valor" és el que guardem; "text" el que es veu.
+const OPCIONS_ORDRE = [
+  { valor: 'hora', text: 'Hora' },
+  { valor: 'creacio', text: 'Creació' },
+  { valor: 'alfabetic', text: 'A-Z' },
+];
+
+// Retorna una còpia de la llista ordenada segons "ordre".
+// [...llista] fa una còpia, perquè sort() canvia la llista on s'aplica
+// i a React mai s'ha de modificar l'estat directament.
+function ordenarRecordatoris(llista, ordre) {
+  if (ordre === 'hora') {
+    // Les hores són text amb zeros davant ("08:00", "13:30"),
+    // així que ordenar-les alfabèticament ja les deixa en ordre d'hora.
+    return [...llista].sort((a, b) => a.hora.localeCompare(b.hora));
+  }
+  if (ordre === 'alfabetic') {
+    // 'ca' = regles del català: "Àpat" va amb les A, no al final
+    return [...llista].sort((a, b) => a.nom.localeCompare(b.nom, 'ca'));
+  }
+  // 'creacio': la llista ja està en l'ordre en què es van afegir
+  return llista;
+}
+
+// Cada recordatori té aquesta forma:
+// { id: '1734300000000', nom: 'Beure aigua', hora: '08:00', horaFi: '10:00' }
+// horaFi és opcional: pot ser null (o no existir, en hàbits creats abans del rang).
+
+// Text de l'horari per mostrar a la llista: "08:00" o "08:00 – 10:00".
+// Si la fi és abans de l'inici (ex: 22:00 – 01:00), vol dir que passa la mitjanit.
+function textHorari(recordatori) {
+  if (!recordatori.horaFi) {
+    return recordatori.hora;
+  }
+  return `${recordatori.hora} – ${recordatori.horaFi}`;
+}
 
 // --- Ninotet ---
 // Les imatges es generen amb scripts/retallar-ninot.js.
@@ -157,6 +194,15 @@ function formatarHora(data) {
   return `${hores}:${minuts}`;
 }
 
+// El contrari de formatarHora: converteix "08:30" en un objecte Date
+// (d'avui, a les 08:30). El rellotge necessita un Date per saber on començar.
+function textAHora(text) {
+  const [hores, minuts] = text.split(':'); // "08:30" -> ["08", "30"]
+  const data = new Date();
+  data.setHours(Number(hores), Number(minuts), 0, 0);
+  return data;
+}
+
 // Retorna la data d'avui com a text "AAAA-MM-DD", per exemple "2026-12-15".
 // Fem servir l'hora local del mòbil. (toISOString() faria servir l'hora UTC
 // i, de nit, podria dir que ja és l'endemà.)
@@ -175,7 +221,12 @@ export default function App() {
   // Estat del formulari
   const [nouNom, setNouNom] = useState('');
   const [novaHora, setNovaHora] = useState(new Date()); // el rellotge treballa amb Date
-  const [mostrarRellotge, setMostrarRellotge] = useState(false);
+  // Hora de fi opcional: null vol dir "sense hora de fi"
+  const [novaHoraFi, setNovaHoraFi] = useState(null);
+  // Quin rellotge està obert: null (cap), 'inici' o 'fi'
+  const [rellotgeObert, setRellotgeObert] = useState(null);
+  // Si estem editant un hàbit, aquí hi ha el seu id. Si estem creant-ne un de nou, és null.
+  const [idEditant, setIdEditant] = useState(null);
 
   // Historial de checks: per cada dia, la llista d'ids dels recordatoris fets.
   // Exemple: { "2026-12-15": ["1", "3"], "2026-12-16": ["1"] }
@@ -183,6 +234,9 @@ export default function App() {
 
   // Com és el ninotet: { pell: número, cabell: número }
   const [aparenca, setAparenca] = useState(APARENCA_PER_DEFECTE);
+
+  // Com s'ordena la llista: 'hora', 'creacio' o 'alfabetic'
+  const [ordre, setOrdre] = useState('hora');
 
   // Serà true quan haguem acabat de llegir les dades guardades
   const [dadesCarregades, setDadesCarregades] = useState(false);
@@ -196,6 +250,7 @@ export default function App() {
         const textRecordatoris = await AsyncStorage.getItem(CLAU_RECORDATORIS);
         const textCompletats = await AsyncStorage.getItem(CLAU_COMPLETATS);
         const textAparenca = await AsyncStorage.getItem(CLAU_APARENCA);
+        const textOrdre = await AsyncStorage.getItem(CLAU_ORDRE);
         // Si és el primer cop que s'obre l'app, no hi ha res guardat (null)
         if (textRecordatoris !== null) {
           setRecordatoris(JSON.parse(textRecordatoris)); // text -> llista
@@ -205,6 +260,9 @@ export default function App() {
         }
         if (textAparenca !== null) {
           setAparenca(JSON.parse(textAparenca));
+        }
+        if (textOrdre !== null) {
+          setOrdre(textOrdre); // ja és text, no cal JSON.parse
         }
       } catch (error) {
         console.log('Error llegint les dades:', error);
@@ -241,7 +299,18 @@ export default function App() {
       .catch((error) => console.log('Error guardant l\'aparença:', error));
   }, [aparenca, dadesCarregades]);
 
+  useEffect(() => {
+    if (!dadesCarregades) {
+      return;
+    }
+    AsyncStorage.setItem(CLAU_ORDRE, ordre) // ja és text, no cal JSON.stringify
+      .catch((error) => console.log('Error guardant l\'ordre:', error));
+  }, [ordre, dadesCarregades]);
+
   // Valors calculats a partir de l'estat (no cal guardar-los a part)
+  // La llista ordenada només per mostrar-la (la guardada no canvia)
+  const recordatorisOrdenats = ordenarRecordatoris(recordatoris, ordre);
+
   const avui = dataDAvui();
   const fetsAvui = completats[avui] || []; // si avui encara no hi ha res, llista buida
   // Punts = quantitat total de checks de tots els dies
@@ -262,35 +331,139 @@ export default function App() {
     setCompletats({ ...completats, [avui]: nousFetsAvui });
   }
 
-  // Es crida quan l'usuari tria una hora al rellotge
-  function quanCanviaLaHora(event, horaTriada) {
-    setNovaHora(horaTriada);
-    // A Android el rellotge és una finestra que s'ha de tancar després de triar.
-    // A iPhone és una roda que es queda oberta fins que prems "Fet".
-    if (Platform.OS === 'android') {
-      setMostrarRellotge(false);
+  // Treu un recordatori de la llista.
+  // No toquem "completats": els ⭐ guanyats amb aquest hàbit es mantenen.
+  function esborrarRecordatori(id) {
+    setRecordatoris(recordatoris.filter((recordatori) => recordatori.id !== id));
+    // Si l'estàvem editant, deixem d'editar-lo
+    if (idEditant === id) {
+      buidarFormulari();
     }
   }
 
-  function afegirRecordatori() {
+  // Menú que surt en mantenir premut un hàbit.
+  // (A Android, aquestes finestres admeten com a màxim 3 botons.)
+  function mostrarMenuHabit(recordatori) {
+    Alert.alert(recordatori.nom, 'Què vols fer?', [
+      { text: 'Cancel·lar', style: 'cancel' },
+      { text: 'Esborrar', style: 'destructive', onPress: () => preguntarSiEsborrar(recordatori) },
+      { text: 'Editar', onPress: () => comencarAEditar(recordatori) },
+    ]);
+  }
+
+  // Omple el formulari amb les dades de l'hàbit per poder-les canviar
+  function comencarAEditar(recordatori) {
+    setIdEditant(recordatori.id);
+    setNouNom(recordatori.nom);
+    setNovaHora(textAHora(recordatori.hora));
+    // Els hàbits antics no tenen horaFi (undefined): en aquest cas, sense hora de fi
+    setNovaHoraFi(recordatori.horaFi ? textAHora(recordatori.horaFi) : null);
+    setRellotgeObert(null);
+  }
+
+  // Deixa el formulari net i en mode "crear"
+  function buidarFormulari() {
+    setIdEditant(null);
+    setNouNom('');
+    setNovaHoraFi(null);
+    setRellotgeObert(null);
+  }
+
+  // Afegeix una hora de fi: per començar, una hora després de l'inici
+  function afegirHoraFi() {
+    const unaHoraDespres = new Date(novaHora);
+    unaHoraDespres.setHours(novaHora.getHours() + 1); // si passa de 23, JavaScript salta a l'endemà sol
+    setNovaHoraFi(unaHoraDespres);
+    setRellotgeObert('fi'); // obrim el rellotge de fi directament
+  }
+
+  function treureHoraFi() {
+    setNovaHoraFi(null);
+    setRellotgeObert(null);
+  }
+
+  // Obre un rellotge, o el tanca si ja estava obert (a iPhone, el botó fa de "Fet")
+  function obrirOTancarRellotge(quin) {
+    setRellotgeObert(rellotgeObert === quin ? null : quin);
+  }
+
+  // Text del botó d'un rellotge: "🕒 08:00", o "Fet" si és la roda oberta a iPhone
+  function etiquetaRellotge(quin, hora) {
+    if (rellotgeObert === quin && Platform.OS === 'ios') {
+      return 'Fet';
+    }
+    return `🕒 ${formatarHora(hora)}`;
+  }
+
+  // Abans d'esborrar, preguntem per si s'ha premut sense voler
+  function preguntarSiEsborrar(recordatori) {
+    Alert.alert(
+      'Esborrar hàbit',
+      `Vols esborrar «${recordatori.nom}»?`,
+      [
+        // style 'cancel' i 'destructive' fan que el mòbil els pinti diferent (a iPhone, en vermell)
+        { text: 'Cancel·lar', style: 'cancel' },
+        {
+          text: 'Esborrar',
+          style: 'destructive',
+          onPress: () => esborrarRecordatori(recordatori.id),
+        },
+      ]
+    );
+  }
+
+  // Es crida quan l'usuari tria una hora al rellotge
+  function quanCanviaLaHora(event, horaTriada) {
+    // Guardem l'hora al lloc que toca segons quin rellotge està obert
+    if (rellotgeObert === 'inici') {
+      setNovaHora(horaTriada);
+    } else {
+      setNovaHoraFi(horaTriada);
+    }
+    // A Android el rellotge és una finestra que s'ha de tancar després de triar.
+    // A iPhone és una roda que es queda oberta fins que prems "Fet".
+    if (Platform.OS === 'android') {
+      setRellotgeObert(null);
+    }
+  }
+
+  // Es crida en prémer "Afegir" o "Guardar"
+  function guardarFormulari() {
     const nomNet = nouNom.trim(); // treu espais del principi i del final
     if (nomNet === '') {
-      return; // sense nom no afegim res
+      return; // sense nom no guardem res
     }
 
-    const recordatoriNou = {
-      id: Date.now().toString(), // els mil·lisegons actuals: un número que no es repeteix
-      nom: nomNet,
-      hora: formatarHora(novaHora),
-    };
+    const hora = formatarHora(novaHora);
+    // Si no hi ha hora de fi, guardem null
+    const horaFi = novaHoraFi === null ? null : formatarHora(novaHoraFi);
 
-    // Creem una llista NOVA amb els antics + el nou (no modifiquem l'antiga).
-    // Així React s'adona que ha canviat i redibuixa.
-    setRecordatoris([...recordatoris, recordatoriNou]);
+    if (idEditant === null) {
+      // --- Mode crear ---
+      const recordatoriNou = {
+        id: Date.now().toString(), // els mil·lisegons actuals: un número que no es repeteix
+        nom: nomNet,
+        hora: hora,
+        horaFi: horaFi,
+      };
+      // Creem una llista NOVA amb els antics + el nou (no modifiquem l'antiga).
+      // Així React s'adona que ha canviat i redibuixa.
+      setRecordatoris([...recordatoris, recordatoriNou]);
+    } else {
+      // --- Mode editar ---
+      // map crea una llista nova: l'hàbit que editem es substitueix per una còpia
+      // amb el nom i l'hora nous; la resta es queden igual.
+      // L'id NO canvia, així l'historial de checks continua lligat a aquest hàbit.
+      setRecordatoris(
+        recordatoris.map((recordatori) =>
+          recordatori.id === idEditant
+            ? { ...recordatori, nom: nomNet, hora: hora, horaFi: horaFi }
+            : recordatori
+        )
+      );
+    }
 
-    // Buidem el formulari
-    setNouNom('');
-    setMostrarRellotge(false);
+    buidarFormulari();
   }
 
   return (
@@ -302,8 +475,18 @@ export default function App() {
 
       <Ninotet punts={punts} aparenca={aparenca} quanCanviaAparenca={setAparenca} />
 
-      {/* --- Formulari per crear un recordatori --- */}
-      <View style={styles.formulari}>
+      {/* --- Formulari per crear o editar un recordatori --- */}
+      <View style={[styles.formulari, idEditant !== null && styles.formulariEditant]}>
+        {/* Avís que només surt quan editem */}
+        {idEditant !== null && (
+          <View style={styles.filaEditant}>
+            <Text style={styles.textEditant}>Editant hàbit</Text>
+            <Pressable onPress={buidarFormulari}>
+              <Text style={styles.textCancelar}>Cancel·lar</Text>
+            </Pressable>
+          </View>
+        )}
+
         <TextInput
           style={styles.campText}
           placeholder="Nom de l'hàbit"
@@ -311,39 +494,71 @@ export default function App() {
           onChangeText={setNouNom}
         />
 
+        {/* Fila de les hores: inici, i (si n'hi ha) fi */}
         <View style={styles.filaBotons}>
-          <Pressable
-            style={styles.botoHora}
-            onPress={() => setMostrarRellotge(!mostrarRellotge)}
-          >
-            <Text style={styles.textBotoHora}>
-              {mostrarRellotge && Platform.OS === 'ios'
-                ? 'Fet'
-                : `🕒 ${formatarHora(novaHora)}`}
-            </Text>
+          <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('inici')}>
+            <Text style={styles.textBotoHora}>{etiquetaRellotge('inici', novaHora)}</Text>
           </Pressable>
 
-          <Pressable style={styles.botoAfegir} onPress={afegirRecordatori}>
-            <Text style={styles.textBotoAfegir}>Afegir</Text>
-          </Pressable>
+          {novaHoraFi === null ? (
+            // Sense hora de fi: botó per afegir-ne una
+            <Pressable style={styles.botoAfegirFi} onPress={afegirHoraFi}>
+              <Text style={styles.textBotoAfegirFi}>+ hora de fi</Text>
+            </Pressable>
+          ) : (
+            // Amb hora de fi: el segon rellotge i una ✕ per treure'l
+            <>
+              <Text style={styles.guio}>–</Text>
+              <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('fi')}>
+                <Text style={styles.textBotoHora}>{etiquetaRellotge('fi', novaHoraFi)}</Text>
+              </Pressable>
+              <Pressable style={styles.botoTreureFi} onPress={treureHoraFi}>
+                <Text style={styles.textBotoTreureFi}>✕</Text>
+              </Pressable>
+            </>
+          )}
         </View>
 
-        {/* El rellotge només es dibuixa quan mostrarRellotge és true */}
-        {mostrarRellotge && (
+        {/* El rellotge només es dibuixa quan n'hi ha un d'obert.
+            key fa que React en creï un de nou en canviar d'inici a fi. */}
+        {rellotgeObert !== null && (
           <DateTimePicker
-            value={novaHora}
+            key={rellotgeObert}
+            value={rellotgeObert === 'inici' ? novaHora : novaHoraFi}
             mode="time"
             is24Hour={true}
             display={Platform.OS === 'ios' ? 'spinner' : 'default'}
             onValueChange={quanCanviaLaHora}
-            onDismiss={() => setMostrarRellotge(false)}
+            onDismiss={() => setRellotgeObert(null)}
           />
         )}
+
+        <Pressable style={styles.botoAfegir} onPress={guardarFormulari}>
+          <Text style={styles.textBotoAfegir}>
+            {idEditant === null ? 'Afegir' : 'Guardar'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* --- Botons per triar l'ordre --- */}
+      <View style={styles.filaOrdre}>
+        <Text style={styles.textOrdre}>Ordenar:</Text>
+        {OPCIONS_ORDRE.map((opcio) => (
+          <Pressable
+            key={opcio.valor}
+            onPress={() => setOrdre(opcio.valor)}
+            style={[styles.botoOrdre, ordre === opcio.valor && styles.botoOrdreTriat]}
+          >
+            <Text style={[styles.textBotoOrdre, ordre === opcio.valor && styles.textBotoOrdreTriat]}>
+              {opcio.text}
+            </Text>
+          </Pressable>
+        ))}
       </View>
 
       {/* --- Llista de recordatoris --- */}
       <FlatList
-        data={recordatoris}
+        data={recordatorisOrdenats}
         keyExtractor={(recordatori) => recordatori.id}
         // Què es mostra quan la llista està buida
         ListEmptyComponent={
@@ -353,16 +568,28 @@ export default function App() {
             </Text>
           )
         }
+        // Què es mostra sota l'últim element (només si hi ha hàbits)
+        ListFooterComponent={
+          recordatoris.length > 0 && (
+            <Text style={styles.textAjuda}>Mantén premut un hàbit per editar-lo o esborrar-lo</Text>
+          )
+        }
         renderItem={({ item }) => {
           const estaFet = fetsAvui.includes(item.id);
           return (
-            // Tota la targeta és un botó: en tocar-la es marca o desmarca
-            <Pressable style={styles.targeta} onPress={() => canviarCheck(item.id)}>
+            // Tota la targeta és un botó:
+            // - tocar-la: marca o desmarca
+            // - mantenir-la premuda: menú per editar o esborrar
+            <Pressable
+              style={styles.targeta}
+              onPress={() => canviarCheck(item.id)}
+              onLongPress={() => mostrarMenuHabit(item)}
+            >
               <View style={[styles.cercle, estaFet && styles.cercleFet]}>
                 {estaFet && <Text style={styles.check}>✓</Text>}
               </View>
               <Text style={[styles.nom, estaFet && styles.nomFet]}>{item.nom}</Text>
-              <Text style={styles.hora}>{item.hora}</Text>
+              <Text style={styles.hora}>{textHorari(item)}</Text>
             </Pressable>
           );
         }}
@@ -466,6 +693,23 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 20,
   },
+  formulariEditant: {
+    borderWidth: 2,
+    borderColor: '#6c5ce7', // vora lila perquè es noti que estem editant
+  },
+  filaEditant: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  textEditant: {
+    fontWeight: 'bold',
+    color: '#6c5ce7',
+  },
+  textCancelar: {
+    color: '#888',
+    textDecorationLine: 'underline',
+  },
   campText: {
     borderWidth: 1,
     borderColor: '#ddd',
@@ -475,8 +719,33 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   filaBotons: {
-    flexDirection: 'row', // posa els dos botons un al costat de l'altre
-    gap: 10,
+    flexDirection: 'row', // posa els botons de les hores un al costat de l'altre
+    alignItems: 'center',
+    gap: 8,
+  },
+  guio: {
+    fontSize: 18,
+    color: '#888',
+  },
+  botoAfegirFi: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderStyle: 'dashed', // vora de ratlletes: "opcional"
+    borderRadius: 8,
+    padding: 12,
+    alignItems: 'center',
+  },
+  textBotoAfegirFi: {
+    fontSize: 16,
+    color: '#888',
+  },
+  botoTreureFi: {
+    padding: 8,
+  },
+  textBotoTreureFi: {
+    fontSize: 18,
+    color: '#888',
   },
   botoHora: {
     flex: 1, // ocupa tot l'espai que sobra
@@ -493,12 +762,40 @@ const styles = StyleSheet.create({
     backgroundColor: '#6c5ce7',
     borderRadius: 8,
     paddingVertical: 12,
-    paddingHorizontal: 20,
-    justifyContent: 'center',
+    alignItems: 'center', // text centrat
+    marginTop: 10,
   },
   textBotoAfegir: {
     color: '#fff',
     fontSize: 16,
+    fontWeight: 'bold',
+  },
+  filaOrdre: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  textOrdre: {
+    color: '#888',
+  },
+  botoOrdre: {
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 999, // número molt gran = vores del tot arrodonides
+    borderWidth: 1,
+    borderColor: '#ddd',
+    backgroundColor: '#fff',
+  },
+  botoOrdreTriat: {
+    backgroundColor: '#6c5ce7',
+    borderColor: '#6c5ce7',
+  },
+  textBotoOrdre: {
+    color: '#555',
+  },
+  textBotoOrdreTriat: {
+    color: '#fff',
     fontWeight: 'bold',
   },
   targeta: {
@@ -537,6 +834,13 @@ const styles = StyleSheet.create({
   hora: {
     fontSize: 18,
     color: '#888',
+  },
+  textAjuda: {
+    textAlign: 'center',
+    color: '#aaa',
+    fontSize: 13,
+    marginTop: 6,
+    marginBottom: 30,
   },
   textBuit: {
     textAlign: 'center',

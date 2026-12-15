@@ -15,6 +15,18 @@ S'envien recordatoris diaris, es pot vincular a una hora, a un lloc o més. Si n
 - Cada hàbit marcat suma 1 ⭐, i amb els ⭐ el ninotet guanya objectes
 - Personalitzar el ninotet: to de pell i color del cabell
 
+## Versió 2 ✅ feta
+- Esborrar hàbits: mantenir premut l'hàbit → confirmar.
+  Els ⭐ que ja s'havien guanyat amb aquell hàbit es mantenen.
+- Editar hàbits (nom, hora i rang): mantenir premut l'hàbit → Editar.
+  Es fa servir el mateix formulari de crear, omplert amb les dades de l'hàbit.
+- Triar l'ordre de la llista: **per hora**, **per ordre de creació** o **alfabètic**.
+  L'elecció es guarda al mòbil.
+- Rang horari opcional en crear/editar un hàbit: sempre hi ha hora d'inici, i es pot
+  afegir una hora de fi (es veu "08:00 – 10:00"). Si la fi és abans que l'inici
+  (ex: 22:00 – 01:00), s'accepta: vol dir que el rang passa per la mitjanit.
+  En ordenar per hora, compta l'hora d'inici.
+
 ## Ara NO
 - Comptes d'usuari
 - Notificacions (més endavant)
