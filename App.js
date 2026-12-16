@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   Alert,
-  FlatList,
   Image,
   Platform,
   Pressable,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// Totes les imatges del ninotet, per capes (fitxer generat per scripts/retallar-ninot.js)
+import { IMATGES_NINOTET } from './assets/ninotet/imatges';
 
 // Noms dels "calaixos" on guardem les dades dins del mòbil
 const CLAU_RECORDATORIS = 'recordatoris';
@@ -45,8 +47,39 @@ function ordenarRecordatoris(llista, ordre) {
 }
 
 // Cada recordatori té aquesta forma:
-// { id: '1734300000000', nom: 'Beure aigua', hora: '08:00', horaFi: '10:00' }
-// horaFi és opcional: pot ser null (o no existir, en hàbits creats abans del rang).
+// { id: '1734300000000', nom: 'Beure aigua', hora: '08:00', horaFi: '10:00', dies: [1, 3, 5] }
+// - horaFi és opcional: pot ser null (o no existir, en hàbits creats abans del rang).
+// - dies són els dies de la setmana que toca. Si no existeix (hàbits antics), és cada dia.
+
+// Dies de la setmana, en l'ordre en què es mostren (de dilluns a diumenge).
+// "numero" és el que fa servir JavaScript amb getDay(): diumenge = 0, dilluns = 1...
+const DIES_SETMANA = [
+  { numero: 1, text: 'Dl' },
+  { numero: 2, text: 'Dt' },
+  { numero: 3, text: 'Dc' },
+  { numero: 4, text: 'Dj' },
+  { numero: 5, text: 'Dv' },
+  { numero: 6, text: 'Ds' },
+  { numero: 0, text: 'Dg' },
+];
+const TOTS_ELS_DIES = [1, 2, 3, 4, 5, 6, 0];
+
+// Els dies d'un hàbit. Els hàbits antics no tenen "dies": són de cada dia.
+function diesDe(recordatori) {
+  return recordatori.dies || TOTS_ELS_DIES;
+}
+
+// Text dels dies per a la targeta: "Dl · Dc · Dv", o '' si és cada dia
+function textDies(recordatori) {
+  const dies = diesDe(recordatori);
+  if (dies.length === 7) {
+    return '';
+  }
+  return DIES_SETMANA
+    .filter((dia) => dies.includes(dia.numero)) // així surten en ordre Dl → Dg
+    .map((dia) => dia.text)
+    .join(' · ');
+}
 
 // Text de l'horari per mostrar a la llista: "08:00" o "08:00 – 10:00".
 // Si la fi és abans de l'inici (ex: 22:00 – 01:00), vol dir que passa la mitjanit.
@@ -58,40 +91,75 @@ function textHorari(recordatori) {
 }
 
 // --- Ninotet ---
-// Les imatges es generen amb scripts/retallar-ninot.js.
+// Les imatges són a IMATGES_NINOTET: { cos: [...], ulls: [...], cabell: [...], ... }
 // Totes fan la mateixa mida, així que es poden posar una a sobre de l'altra.
-const IMATGE_ULLS = require('./assets/ninotet/ulls.png');
+// El número de variant és la posició dins de cada llista.
 
-// Variants que l'usuari pot triar. La posició a la llista és el número que guardem
-// (0, 1, 2...). "color" és el color del cercle del selector.
-// Nota: require() necessita el nom del fitxer escrit tal qual (no es pot construir
-// amb una variable), per això els escrivim tots un per un.
+// Colors dels cercles del selector. La posició coincideix amb el número de variant.
 const TONS_DE_PELL = [
-  { color: '#c98040', imatge: require('./assets/ninotet/cos-0.png') },
-  { color: '#efc7a5', imatge: require('./assets/ninotet/cos-1.png') },
-  { color: '#e8bf8d', imatge: require('./assets/ninotet/cos-2.png') },
-  { color: '#ad6c3d', imatge: require('./assets/ninotet/cos-3.png') },
-  { color: '#f6d5b3', imatge: require('./assets/ninotet/cos-4.png') },
+  { color: '#c98040' },
+  { color: '#efc7a5' },
+  { color: '#e8bf8d' },
+  { color: '#ad6c3d' },
+  { color: '#f6d5b3' },
 ];
 const COLORS_DE_CABELL = [
-  { color: '#3e2723', imatge: require('./assets/ninotet/cabell-0.png') }, // castany
-  { color: '#a33c1a', imatge: require('./assets/ninotet/cabell-1.png') }, // pèl-roig
-  { color: '#ebcc66', imatge: require('./assets/ninotet/cabell-2.png') }, // ros
-  { color: '#1c1716', imatge: require('./assets/ninotet/cabell-3.png') }, // negre
-  { color: '#8a8a8a', imatge: require('./assets/ninotet/cabell-4.png') }, // gris
+  { color: '#3e2723' }, // castany
+  { color: '#a33c1a' }, // pèl-roig
+  { color: '#ebcc66' }, // ros
+  { color: '#1c1716' }, // negre
+  { color: '#8a8a8a' }, // gris
 ];
 
-// Aparença inicial: pell número 1 i cabell número 0
-const APARENCA_PER_DEFECTE = { pell: 1, cabell: 0 };
+// Les imatges de cabell van per grups de 5 colors: pentinat 0 = imatges 0-4,
+// pentinat 1 = imatges 5-9... Per això la imatge és pentinat * 5 + color.
+const COLORS_PER_PENTINAT = 5;
+
+// Aparença inicial. Són les peces que portava el ninotet des del principi.
+const APARENCA_PER_DEFECTE = {
+  pell: 1,
+  cabell: 0, // color del cabell
+  pentinat: 0,
+  samarreta: 2, // blava
+  pantalons: 10, // blau fosc
+  sabates: 0, // marrons
+};
 
 // Objectes que guanya el ninotet, en ordre. També és l'ordre en què es
 // dibuixen: els de més avall de la llista queden per sobre.
-// El cabell no té imatge fixa: depèn del color triat (es decideix al dibuixar).
+// - nom: el nom de la capa a IMATGES_NINOTET
+// - clau: on es guarda la variant triada dins de l'aparença
+// - titol: el text que es veu al selector
+// - total: quantes variants hi ha (es compta a partir de les imatges)
 const OBJECTES = [
-  { nom: 'cabell', puntsNecessaris: 3, imatge: null },
-  { nom: 'samarreta', puntsNecessaris: 6, imatge: require('./assets/ninotet/samarreta.png') },
-  { nom: 'pantalons', puntsNecessaris: 10, imatge: require('./assets/ninotet/pantalons.png') },
-  { nom: 'sabates', puntsNecessaris: 15, imatge: require('./assets/ninotet/sabates.png') },
+  {
+    nom: 'cabell',
+    clau: 'pentinat', // del cabell es tria el pentinat (el color va a part)
+    titol: 'Pentinat',
+    total: IMATGES_NINOTET.cabell.length / COLORS_PER_PENTINAT, // 25 / 5 = 5
+    puntsNecessaris: 3,
+  },
+  {
+    nom: 'samarreta',
+    clau: 'samarreta',
+    titol: 'Samarreta',
+    total: IMATGES_NINOTET.samarreta.length,
+    puntsNecessaris: 6,
+  },
+  {
+    nom: 'pantalons',
+    clau: 'pantalons',
+    titol: 'Pantalons',
+    total: IMATGES_NINOTET.pantalons.length,
+    puntsNecessaris: 10,
+  },
+  {
+    nom: 'sabates',
+    clau: 'sabates',
+    titol: 'Sabates',
+    total: IMATGES_NINOTET.sabates.length,
+    puntsNecessaris: 15,
+  },
 ];
 
 const MIDA_NINOTET = 140;
@@ -117,6 +185,32 @@ function SelectorColors({ titol, opcions, seleccionat, quanTries }) {
   );
 }
 
+// Una fila amb fletxes per passar d'una variant a una altra: "Samarreta ‹ 3 / 29 ›".
+// Es fa servir per a les peces amb moltes variants, on els cercles no hi cabrien.
+function SelectorFletxes({ titol, total, seleccionat, quanTries }) {
+  // % és el residu de la divisió. Fa que la llista sigui "circular":
+  // després de l'última variant torna a la primera, i abans de la primera, l'última.
+  // (Sumem "total" a l'anterior perquè -1 % 29 en JavaScript dona -1, no 28.)
+  const anterior = (seleccionat - 1 + total) % total;
+  const seguent = (seleccionat + 1) % total;
+
+  return (
+    <View style={styles.selectorFila}>
+      <Text style={styles.selectorTitol}>{titol}</Text>
+      <Pressable style={styles.botoFletxa} onPress={() => quanTries(anterior)}>
+        <Text style={styles.textFletxa}>‹</Text>
+      </Pressable>
+      {/* Mostrem el número començant per 1, que és més natural que per 0 */}
+      <Text style={styles.textVariant}>
+        {seleccionat + 1} / {total}
+      </Text>
+      <Pressable style={styles.botoFletxa} onPress={() => quanTries(seguent)}>
+        <Text style={styles.textFletxa}>›</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 // Component que dibuixa el ninotet segons els punts i l'aparença triada.
 // Rep dades del component pare (App) com a props.
 function Ninotet({ punts, aparenca, quanCanviaAparenca }) {
@@ -127,12 +221,16 @@ function Ninotet({ punts, aparenca, quanCanviaAparenca }) {
   // find retorna el primer objecte que encara no s'ha guanyat (o undefined si ja els té tots)
   const properObjecte = OBJECTES.find((objecte) => punts < objecte.puntsNecessaris);
 
-  // Retorna la imatge d'un objecte (el cabell depèn del color triat)
+  // Retorna la imatge d'un objecte segons la variant triada
   function imatgeDe(objecte) {
     if (objecte.nom === 'cabell') {
-      return COLORS_DE_CABELL[aparenca.cabell].imatge;
+      // El cabell combina dues tries: pentinat i color
+      const numero = aparenca.pentinat * COLORS_PER_PENTINAT + aparenca.cabell;
+      return IMATGES_NINOTET.cabell[numero];
     }
-    return objecte.imatge;
+    // La resta: IMATGES_NINOTET.samarreta[aparenca.samarreta], etc.
+    // objecte.nom fa de "clau" per buscar dins dels dos objectes.
+    return IMATGES_NINOTET[objecte.nom][aparenca[objecte.nom]];
   }
 
   return (
@@ -140,8 +238,8 @@ function Ninotet({ punts, aparenca, quanCanviaAparenca }) {
       <View style={styles.ninotetFila}>
         {/* Les capes: totes a la mateixa posició, una sobre l'altra */}
         <View style={styles.ninotetCapes}>
-          <Image source={TONS_DE_PELL[aparenca.pell].imatge} style={styles.capa} />
-          <Image source={IMATGE_ULLS} style={styles.capa} />
+          <Image source={IMATGES_NINOTET.cos[aparenca.pell]} style={styles.capa} />
+          <Image source={IMATGES_NINOTET.ulls[0]} style={styles.capa} />
           {objectesGuanyats.map((objecte) => (
             <Image key={objecte.nom} source={imatgeDe(objecte)} style={styles.capa} />
           ))}
@@ -180,6 +278,25 @@ function Ninotet({ punts, aparenca, quanCanviaAparenca }) {
             seleccionat={aparenca.cabell}
             quanTries={(posicio) => quanCanviaAparenca({ ...aparenca, cabell: posicio })}
           />
+
+          {/* Una fila per cada peça: fletxes si està desbloquejada, cadenat si no */}
+          {OBJECTES.map((objecte) =>
+            punts >= objecte.puntsNecessaris ? (
+              <SelectorFletxes
+                key={objecte.nom}
+                titol={objecte.titol}
+                total={objecte.total}
+                seleccionat={aparenca[objecte.clau]}
+                // [objecte.clau] entre claudàtors = "la clau que hi hagi dins la variable"
+                quanTries={(numero) => quanCanviaAparenca({ ...aparenca, [objecte.clau]: numero })}
+              />
+            ) : (
+              <View key={objecte.nom} style={styles.selectorFila}>
+                <Text style={[styles.selectorTitol, styles.textBloquejat]}>{objecte.titol}</Text>
+                <Text style={styles.textBloquejat}>🔒 {objecte.puntsNecessaris} ⭐</Text>
+              </View>
+            )
+          )}
         </View>
       )}
     </View>
@@ -223,6 +340,8 @@ export default function App() {
   const [novaHora, setNovaHora] = useState(new Date()); // el rellotge treballa amb Date
   // Hora de fi opcional: null vol dir "sense hora de fi"
   const [novaHoraFi, setNovaHoraFi] = useState(null);
+  // Dies de la setmana triats al formulari (per defecte, tots)
+  const [nousDies, setNousDies] = useState(TOTS_ELS_DIES);
   // Quin rellotge està obert: null (cap), 'inici' o 'fi'
   const [rellotgeObert, setRellotgeObert] = useState(null);
   // Si estem editant un hàbit, aquí hi ha el seu id. Si estem creant-ne un de nou, és null.
@@ -259,7 +378,10 @@ export default function App() {
           setCompletats(JSON.parse(textCompletats)); // text -> objecte
         }
         if (textAparenca !== null) {
-          setAparenca(JSON.parse(textAparenca));
+          // Combinem: primer els valors per defecte i, a sobre, els guardats.
+          // Així, si l'aparença guardada és antiga i no té alguna peça
+          // (ex: "samarreta"), aquella peça agafa el valor per defecte.
+          setAparenca({ ...APARENCA_PER_DEFECTE, ...JSON.parse(textAparenca) });
         }
         if (textOrdre !== null) {
           setOrdre(textOrdre); // ja és text, no cal JSON.parse
@@ -313,6 +435,17 @@ export default function App() {
 
   const avui = dataDAvui();
   const fetsAvui = completats[avui] || []; // si avui encara no hi ha res, llista buida
+
+  // Separem els hàbits en dues seccions: els que toquen avui i la resta
+  const diaDeLaSetmana = new Date().getDay(); // 0 = diumenge, 1 = dilluns...
+  const habitsDAvui = recordatorisOrdenats.filter((r) => diesDe(r).includes(diaDeLaSetmana));
+  const habitsAltresDies = recordatorisOrdenats.filter((r) => !diesDe(r).includes(diaDeLaSetmana));
+  // SectionList vol una llista de seccions, cadascuna amb "data".
+  // Traiem les seccions buides perquè no surti un títol sense res a sota.
+  const seccions = [
+    { titol: 'Avui', esAvui: true, data: habitsDAvui },
+    { titol: 'Altres dies', esAvui: false, data: habitsAltresDies },
+  ].filter((seccio) => seccio.data.length > 0);
   // Punts = quantitat total de checks de tots els dies
   const punts = Object.values(completats).reduce(
     (suma, idsDelDia) => suma + idsDelDia.length,
@@ -358,6 +491,7 @@ export default function App() {
     setNovaHora(textAHora(recordatori.hora));
     // Els hàbits antics no tenen horaFi (undefined): en aquest cas, sense hora de fi
     setNovaHoraFi(recordatori.horaFi ? textAHora(recordatori.horaFi) : null);
+    setNousDies(diesDe(recordatori));
     setRellotgeObert(null);
   }
 
@@ -366,7 +500,21 @@ export default function App() {
     setIdEditant(null);
     setNouNom('');
     setNovaHoraFi(null);
+    setNousDies(TOTS_ELS_DIES);
     setRellotgeObert(null);
+  }
+
+  // Activa o desactiva un dia al formulari
+  function canviarDia(numero) {
+    if (nousDies.includes(numero)) {
+      // No deixem treure l'últim dia: un hàbit ha de tocar algun dia
+      if (nousDies.length === 1) {
+        return;
+      }
+      setNousDies(nousDies.filter((dia) => dia !== numero));
+    } else {
+      setNousDies([...nousDies, numero]);
+    }
   }
 
   // Afegeix una hora de fi: per començar, una hora després de l'inici
@@ -445,6 +593,7 @@ export default function App() {
         nom: nomNet,
         hora: hora,
         horaFi: horaFi,
+        dies: nousDies,
       };
       // Creem una llista NOVA amb els antics + el nou (no modifiquem l'antiga).
       // Així React s'adona que ha canviat i redibuixa.
@@ -457,7 +606,7 @@ export default function App() {
       setRecordatoris(
         recordatoris.map((recordatori) =>
           recordatori.id === idEditant
-            ? { ...recordatori, nom: nomNet, hora: hora, horaFi: horaFi }
+            ? { ...recordatori, nom: nomNet, hora: hora, horaFi: horaFi, dies: nousDies }
             : recordatori
         )
       );
@@ -519,6 +668,24 @@ export default function App() {
           )}
         </View>
 
+        {/* Fila dels dies de la setmana: el triat es pinta en lila */}
+        <View style={styles.filaDies}>
+          {DIES_SETMANA.map((dia) => {
+            const triat = nousDies.includes(dia.numero);
+            return (
+              <Pressable
+                key={dia.numero}
+                onPress={() => canviarDia(dia.numero)}
+                style={[styles.botoDia, triat && styles.botoDiaTriat]}
+              >
+                <Text style={[styles.textBotoDia, triat && styles.textBotoDiaTriat]}>
+                  {dia.text}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         {/* El rellotge només es dibuixa quan n'hi ha un d'obert.
             key fa que React en creï un de nou en canviar d'inici a fi. */}
         {rellotgeObert !== null && (
@@ -556,10 +723,15 @@ export default function App() {
         ))}
       </View>
 
-      {/* --- Llista de recordatoris --- */}
-      <FlatList
-        data={recordatorisOrdenats}
+      {/* --- Llista de recordatoris, en seccions: "Avui" i "Altres dies" --- */}
+      <SectionList
+        sections={seccions}
         keyExtractor={(recordatori) => recordatori.id}
+        // El títol de cada secció
+        renderSectionHeader={({ section }) => (
+          <Text style={styles.titolSeccio}>{section.titol}</Text>
+        )}
+        stickySectionHeadersEnabled={false} // que el títol no es quedi enganxat a dalt
         // Què es mostra quan la llista està buida
         ListEmptyComponent={
           dadesCarregades && (
@@ -574,21 +746,33 @@ export default function App() {
             <Text style={styles.textAjuda}>Mantén premut un hàbit per editar-lo o esborrar-lo</Text>
           )
         }
-        renderItem={({ item }) => {
+        // SectionList també ens diu a quina secció és cada element
+        renderItem={({ item, section }) => {
           const estaFet = fetsAvui.includes(item.id);
+          const dies = textDies(item);
           return (
             // Tota la targeta és un botó:
-            // - tocar-la: marca o desmarca
+            // - tocar-la: marca o desmarca (només si toca avui)
             // - mantenir-la premuda: menú per editar o esborrar
             <Pressable
-              style={styles.targeta}
-              onPress={() => canviarCheck(item.id)}
+              style={[styles.targeta, !section.esAvui && styles.targetaAltresDies]}
+              onPress={section.esAvui ? () => canviarCheck(item.id) : undefined}
               onLongPress={() => mostrarMenuHabit(item)}
             >
-              <View style={[styles.cercle, estaFet && styles.cercleFet]}>
+              <View
+                style={[
+                  styles.cercle,
+                  estaFet && styles.cercleFet,
+                  !section.esAvui && styles.cercleAltresDies,
+                ]}
+              >
                 {estaFet && <Text style={styles.check}>✓</Text>}
               </View>
-              <Text style={[styles.nom, estaFet && styles.nomFet]}>{item.nom}</Text>
+              <View style={styles.columnaNom}>
+                <Text style={[styles.nom, estaFet && styles.nomFet]}>{item.nom}</Text>
+                {/* Els dies només surten si l'hàbit no és de cada dia */}
+                {dies !== '' && <Text style={styles.textDiesTargeta}>{dies}</Text>}
+              </View>
               <Text style={styles.hora}>{textHorari(item)}</Text>
             </Pressable>
           );
@@ -648,11 +832,33 @@ const styles = StyleSheet.create({
   selectorFila: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   selectorTitol: {
-    width: 60,
+    width: 90, // prou ample per a "Samarreta"
     fontSize: 16,
+  },
+  botoFletxa: {
+    width: 36,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#ddd',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textFletxa: {
+    fontSize: 22,
+    lineHeight: 24,
+    color: '#6c5ce7',
+  },
+  textVariant: {
+    width: 60,
+    textAlign: 'center',
+    fontSize: 16,
+  },
+  textBloquejat: {
+    color: '#aaa',
   },
   cercleColor: {
     width: 32,
@@ -823,9 +1029,55 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: 'bold',
   },
-  nom: {
+  columnaNom: {
     flex: 1, // ocupa l'espai del mig i empeny l'hora cap a la dreta
+  },
+  nom: {
     fontSize: 18,
+  },
+  textDiesTargeta: {
+    fontSize: 13,
+    color: '#888',
+    marginTop: 2,
+  },
+  targetaAltresDies: {
+    opacity: 0.5, // mig transparent: "avui no toca"
+  },
+  cercleAltresDies: {
+    borderColor: '#bbb',
+  },
+  titolSeccio: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#888',
+    textTransform: 'uppercase', // en majúscules
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  filaDies: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 10,
+  },
+  botoDia: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: '#ddd',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  botoDiaTriat: {
+    backgroundColor: '#6c5ce7',
+    borderColor: '#6c5ce7',
+  },
+  textBotoDia: {
+    color: '#555',
+  },
+  textBotoDiaTriat: {
+    color: '#fff',
+    fontWeight: 'bold',
   },
   nomFet: {
     color: '#aaa',

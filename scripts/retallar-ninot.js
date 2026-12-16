@@ -8,6 +8,8 @@
 // 3. L'amplia x16 sense suavitzar (cada píxel es converteix en un quadrat de 16x16),
 //    perquè el pixel art es vegi nítid al mòbil.
 // 4. El guarda a assets/ninotet/ amb un nom clar.
+// 5. Escriu assets/ninotet/imatges.js amb tots els require() de les imatges,
+//    perquè l'app les pugui fer servir sense haver-los d'escriure a mà.
 
 const fs = require('fs');
 const path = require('path');
@@ -29,28 +31,67 @@ const CARPETA_PACK = path.join(
 const CARPETA_SORTIDA = path.join(__dirname, '..', 'assets', 'ninotet');
 
 // Quines capes volem. "files" són les variants (color/estil), comptant des de 0.
-// - Si hi ha UNA fila, es crea un sol fitxer:      samarreta.png
-// - Si n'hi ha VARIES, es crea un fitxer per cada: cos-0.png, cos-1.png...
-// Per canviar un color, canvia el número de la fila i torna a executar l'script.
+// - files: 'totes'  -> totes les files del spritesheet: cabell-0.png, cabell-1.png...
+// - files: [0]      -> una sola fila: es crea un sol fitxer, ulls.png
+// El número del fitxer és el número de variant que guardarà l'app.
 const CAPES = [
-  // 5 tons de pell (el selector de l'app els fa servir tots)
-  { nom: 'cos', fitxer: 'Character/Character_Idle_Front-Sheet.png', files: [0, 1, 2, 3, 4] },
+  // 5 tons de pell
+  { nom: 'cos', fitxer: 'Character/Character_Idle_Front-Sheet.png', files: 'totes' },
   { nom: 'ulls', fitxer: 'Eyes/Eyes_Idle_Front-Sheet.png', files: [0] },
-  // 5 colors del primer pentinat: castany, pèl-roig, ros, negre, gris
-  { nom: 'cabell', fitxer: 'Hair/Hair_Idle_Front-Sheet.png', files: [0, 1, 2, 3, 4] },
-  { nom: 'samarreta', fitxer: 'Clothing/Clothing_Tops_Idle_Front-Sheet.png', files: [2] }, // blava
-  { nom: 'pantalons', fitxer: 'Clothing/Clothing_Bottoms_Idle_Front-Sheet.png', files: [10] }, // blau fosc
-  { nom: 'sabates', fitxer: 'Clothing/Clothing_Shoes_Idle_Front-Sheet.png', files: [0] }, // marrons
+  // 25 = 5 pentinats x 5 colors (castany, pèl-roig, ros, negre, gris).
+  // Fila = pentinat * 5 + color. Ex: pentinat 1 (monyos), color 2 (ros) -> fila 7
+  { nom: 'cabell', fitxer: 'Hair/Hair_Idle_Front-Sheet.png', files: 'totes' },
+  // 29: samarretes llises, camises amb corbata, ratlles, coll amb llaç, jaquetes, tirants
+  { nom: 'samarreta', fitxer: 'Clothing/Clothing_Tops_Idle_Front-Sheet.png', files: 'totes' },
+  // 14: dos models de pantalons en diferents colors
+  { nom: 'pantalons', fitxer: 'Clothing/Clothing_Bottoms_Idle_Front-Sheet.png', files: 'totes' },
+  // 10: dos models de sabates x 5 colors
+  { nom: 'sabates', fitxer: 'Clothing/Clothing_Shoes_Idle_Front-Sheet.png', files: 'totes' },
 ];
 
-// Crea tots els fitxers d'una capa (un per cada fila)
+// Crea tots els fitxers d'una capa i retorna la llista de noms creats
 function processarCapa(capa) {
   const sheet = PNG.sync.read(fs.readFileSync(path.join(CARPETA_PACK, capa.fitxer)));
-  capa.files.forEach((fila, posicio) => {
-    // Amb una sola variant: "samarreta.png". Amb diverses: "cos-0.png", "cos-1.png"...
-    const nomFitxer = capa.files.length === 1 ? `${capa.nom}.png` : `${capa.nom}-${posicio}.png`;
+
+  // Si és 'totes', fem una llista [0, 1, 2, ...] amb tantes files com té el spritesheet
+  let files = capa.files;
+  if (files === 'totes') {
+    const quantitatDeFiles = sheet.height / MIDA_DIBUIX;
+    files = Array.from({ length: quantitatDeFiles }, (_, numero) => numero);
+  }
+
+  const nomsCreats = [];
+  files.forEach((fila) => {
+    // Amb una sola variant: "ulls.png". Amb diverses: "cos-0.png", "cos-1.png"...
+    const nomFitxer = files.length === 1 ? `${capa.nom}.png` : `${capa.nom}-${fila}.png`;
     retallarIAmpliar(sheet, fila, nomFitxer);
+    nomsCreats.push(nomFitxer);
   });
+  console.log(`✔ ${capa.nom}: ${nomsCreats.length} imatges`);
+  return nomsCreats;
+}
+
+// Escriu assets/ninotet/imatges.js amb una llista de require() per cada capa.
+// require() necessita el nom del fitxer escrit tal qual (no accepta variables),
+// per això és més còmode que l'escrigui aquest script que no pas fer-ho a mà.
+function escriureFitxerImatges(nomsPerCapa) {
+  let text = '';
+  text += '// ⚠️ FITXER GENERAT AUTOMÀTICAMENT per scripts/retallar-ninot.js\n';
+  text += "// No l'editis a mà: els canvis es perdrien en tornar a executar l'script.\n";
+  text += '//\n';
+  text += '// Cada capa és una llista d\'imatges. La posició a la llista és el número de variant.\n\n';
+  text += 'export const IMATGES_NINOTET = {\n';
+  for (const [nomCapa, noms] of Object.entries(nomsPerCapa)) {
+    text += `  ${nomCapa}: [\n`;
+    for (const nom of noms) {
+      text += `    require('./${nom}'),\n`;
+    }
+    text += '  ],\n';
+  }
+  text += '};\n';
+
+  fs.writeFileSync(path.join(CARPETA_SORTIDA, 'imatges.js'), text);
+  console.log('✔ imatges.js');
 }
 
 // Retalla el dibuix de la fila indicada, l'amplia i el guarda
@@ -79,8 +120,16 @@ function retallarIAmpliar(sheet, fila, nomFitxer) {
 
   const rutaSortida = path.join(CARPETA_SORTIDA, nomFitxer);
   fs.writeFileSync(rutaSortida, PNG.sync.write(imatgeNova));
-  console.log(`✔ ${nomFitxer}`);
 }
 
+// --- Programa principal ---
 fs.mkdirSync(CARPETA_SORTIDA, { recursive: true });
-CAPES.forEach(processarCapa);
+
+// Processem cada capa i apuntem quins fitxers ha creat:
+// { cos: ['cos-0.png', ...], ulls: ['ulls.png'], ... }
+const nomsPerCapa = {};
+CAPES.forEach((capa) => {
+  nomsPerCapa[capa.nom] = processarCapa(capa);
+});
+
+escriureFitxerImatges(nomsPerCapa);
