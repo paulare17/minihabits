@@ -15,12 +15,21 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // Totes les imatges del ninotet, per capes (fitxer generat per scripts/retallar-ninot.js)
 import { IMATGES_NINOTET } from './assets/ninotet/imatges';
+import Calendari from './Calendari';
+import { clauDeData } from './estadistiques';
+import { calcularAvisos, prepararNotificacions, programarAvisos } from './notificacions';
 
 // Noms dels "calaixos" on guardem les dades dins del mòbil
 const CLAU_RECORDATORIS = 'recordatoris';
 const CLAU_COMPLETATS = 'completats';
 const CLAU_APARENCA = 'aparenca';
 const CLAU_ORDRE = 'ordre';
+
+// Pestanyes de la barra de baix. "valor" és el que guardem; "text" el que es veu.
+const PESTANYES = [
+  { valor: 'habits', text: '📋 Hàbits' },
+  { valor: 'calendari', text: '📅 Calendari' },
+];
 
 // Maneres d'ordenar la llista. "valor" és el que guardem; "text" el que es veu.
 const OPCIONS_ORDRE = [
@@ -63,6 +72,13 @@ const DIES_SETMANA = [
   { numero: 0, text: 'Dg' },
 ];
 const TOTS_ELS_DIES = [1, 2, 3, 4, 5, 6, 0];
+
+// Si un hàbit té avís (notificació). Els hàbits antics no tenen el camp "avis":
+// compten com a activats. Per això preguntem "no és false?" (!== false):
+// així true i undefined donen true, i només false dona false.
+function teAvis(recordatori) {
+  return recordatori.avis !== false;
+}
 
 // Els dies d'un hàbit. Els hàbits antics no tenen "dies": són de cada dia.
 function diesDe(recordatori) {
@@ -321,14 +337,9 @@ function textAHora(text) {
 }
 
 // Retorna la data d'avui com a text "AAAA-MM-DD", per exemple "2026-12-15".
-// Fem servir l'hora local del mòbil. (toISOString() faria servir l'hora UTC
-// i, de nit, podria dir que ja és l'endemà.)
 function dataDAvui() {
-  const ara = new Date();
-  const any = ara.getFullYear();
-  const mes = String(ara.getMonth() + 1).padStart(2, '0'); // els mesos comencen a 0!
-  const dia = String(ara.getDate()).padStart(2, '0');
-  return `${any}-${mes}-${dia}`;
+  // clauDeData és a estadistiques.js: així el format és el mateix a tot arreu
+  return clauDeData(new Date());
 }
 
 export default function App() {
@@ -342,6 +353,8 @@ export default function App() {
   const [novaHoraFi, setNovaHoraFi] = useState(null);
   // Dies de la setmana triats al formulari (per defecte, tots)
   const [nousDies, setNousDies] = useState(TOTS_ELS_DIES);
+  // Si l'hàbit del formulari tindrà avís (per defecte, sí)
+  const [nouAvis, setNouAvis] = useState(true);
   // Quin rellotge està obert: null (cap), 'inici' o 'fi'
   const [rellotgeObert, setRellotgeObert] = useState(null);
   // Si estem editant un hàbit, aquí hi ha el seu id. Si estem creant-ne un de nou, és null.
@@ -354,11 +367,24 @@ export default function App() {
   // Com és el ninotet: { pell: número, cabell: número }
   const [aparenca, setAparenca] = useState(APARENCA_PER_DEFECTE);
 
+  // Quina pestanya es veu: 'habits' o 'calendari'
+  const [pestanya, setPestanya] = useState('habits');
+
   // Com s'ordena la llista: 'hora', 'creacio' o 'alfabetic'
   const [ordre, setOrdre] = useState('hora');
 
   // Serà true quan haguem acabat de llegir les dades guardades
   const [dadesCarregades, setDadesCarregades] = useState(false);
+
+  // --- Preparar les notificacions (només un cop, en obrir l'app) ---
+  // La primera vegada, el mòbil preguntarà si deixes que l'app enviï avisos.
+  useEffect(() => {
+    // .then() s'executa quan la funció async acaba, i rep el que retorna (true/false).
+    // El missatge surt al terminal on tens "npx expo start".
+    prepararNotificacions().then((tenimPermis) => {
+      console.log('Permís de notificacions:', tenimPermis ? 'SÍ ✅' : 'NO ❌');
+    });
+  }, []);
 
   // --- Llegir les dades guardades (només un cop, en obrir l'app) ---
   // useEffect amb [] al final = "executa això només la primera vegada".
@@ -393,6 +419,23 @@ export default function App() {
     }
     carregarDades();
   }, []);
+
+  // "Completem" els hàbits antics: posem dies i avis encara que no els tinguin guardats.
+  // Així notificacions.js i el calendari no han de saber com eren les dades abans.
+  const recordatorisComplets = recordatoris.map((recordatori) => ({
+    ...recordatori,
+    dies: diesDe(recordatori),
+    avis: teAvis(recordatori),
+  }));
+
+  // --- Reprogramar els avisos cada cop que canvien els hàbits o els checks ---
+  // També s'executa en obrir l'app (quan dadesCarregades passa a true).
+  useEffect(() => {
+    if (!dadesCarregades) {
+      return; // encara no sabem quins hàbits hi ha
+    }
+    programarAvisos(calcularAvisos(recordatorisComplets, completats));
+  }, [recordatoris, completats, dadesCarregades]);
 
   // --- Guardar les dades cada cop que canvien ---
   // useEffect amb [recordatoris, ...] = "executa això cada cop que canviï recordatoris".
@@ -492,6 +535,7 @@ export default function App() {
     // Els hàbits antics no tenen horaFi (undefined): en aquest cas, sense hora de fi
     setNovaHoraFi(recordatori.horaFi ? textAHora(recordatori.horaFi) : null);
     setNousDies(diesDe(recordatori));
+    setNouAvis(teAvis(recordatori));
     setRellotgeObert(null);
   }
 
@@ -501,6 +545,7 @@ export default function App() {
     setNouNom('');
     setNovaHoraFi(null);
     setNousDies(TOTS_ELS_DIES);
+    setNouAvis(true);
     setRellotgeObert(null);
   }
 
@@ -594,6 +639,7 @@ export default function App() {
         hora: hora,
         horaFi: horaFi,
         dies: nousDies,
+        avis: nouAvis,
       };
       // Creem una llista NOVA amb els antics + el nou (no modifiquem l'antiga).
       // Així React s'adona que ha canviat i redibuixa.
@@ -606,7 +652,14 @@ export default function App() {
       setRecordatoris(
         recordatoris.map((recordatori) =>
           recordatori.id === idEditant
-            ? { ...recordatori, nom: nomNet, hora: hora, horaFi: horaFi, dies: nousDies }
+            ? {
+                ...recordatori,
+                nom: nomNet,
+                hora: hora,
+                horaFi: horaFi,
+                dies: nousDies,
+                avis: nouAvis,
+              }
             : recordatori
         )
       );
@@ -617,167 +670,213 @@ export default function App() {
 
   return (
     <View style={styles.pantalla}>
-      <View style={styles.capcalera}>
-        <Text style={styles.titol}>Els meus hàbits</Text>
-        <Text style={styles.punts}>⭐ {punts}</Text>
-      </View>
-
-      <Ninotet punts={punts} aparenca={aparenca} quanCanviaAparenca={setAparenca} />
-
-      {/* --- Formulari per crear o editar un recordatori --- */}
-      <View style={[styles.formulari, idEditant !== null && styles.formulariEditant]}>
-        {/* Avís que només surt quan editem */}
-        {idEditant !== null && (
-          <View style={styles.filaEditant}>
-            <Text style={styles.textEditant}>Editant hàbit</Text>
-            <Pressable onPress={buidarFormulari}>
-              <Text style={styles.textCancelar}>Cancel·lar</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <TextInput
-          style={styles.campText}
-          placeholder="Nom de l'hàbit"
-          value={nouNom}
-          onChangeText={setNouNom}
-        />
-
-        {/* Fila de les hores: inici, i (si n'hi ha) fi */}
-        <View style={styles.filaBotons}>
-          <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('inici')}>
-            <Text style={styles.textBotoHora}>{etiquetaRellotge('inici', novaHora)}</Text>
-          </Pressable>
-
-          {novaHoraFi === null ? (
-            // Sense hora de fi: botó per afegir-ne una
-            <Pressable style={styles.botoAfegirFi} onPress={afegirHoraFi}>
-              <Text style={styles.textBotoAfegirFi}>+ hora de fi</Text>
-            </Pressable>
-          ) : (
-            // Amb hora de fi: el segon rellotge i una ✕ per treure'l
-            <>
-              <Text style={styles.guio}>–</Text>
-              <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('fi')}>
-                <Text style={styles.textBotoHora}>{etiquetaRellotge('fi', novaHoraFi)}</Text>
-              </Pressable>
-              <Pressable style={styles.botoTreureFi} onPress={treureHoraFi}>
-                <Text style={styles.textBotoTreureFi}>✕</Text>
-              </Pressable>
-            </>
-          )}
+      {/* Tot menys la barra de pestanyes, amb els marges de sempre */}
+      <View style={styles.contingut}>
+        <View style={styles.capcalera}>
+          <Text style={styles.titol}>
+            {pestanya === 'habits' ? 'Els meus hàbits' : 'Calendari'}
+          </Text>
+          <Text style={styles.punts}>⭐ {punts}</Text>
         </View>
 
-        {/* Fila dels dies de la setmana: el triat es pinta en lila */}
-        <View style={styles.filaDies}>
-          {DIES_SETMANA.map((dia) => {
-            const triat = nousDies.includes(dia.numero);
-            return (
+        {/* Segons la pestanya triada, mostrem una cosa o una altra */}
+        {pestanya === 'habits' ? (
+          <>
+            <Ninotet punts={punts} aparenca={aparenca} quanCanviaAparenca={setAparenca} />
+
+            {/* --- Formulari per crear o editar un recordatori --- */}
+            <View style={[styles.formulari, idEditant !== null && styles.formulariEditant]}>
+              {/* Avís que només surt quan editem */}
+              {idEditant !== null && (
+                <View style={styles.filaEditant}>
+                  <Text style={styles.textEditant}>Editant hàbit</Text>
+                  <Pressable onPress={buidarFormulari}>
+                    <Text style={styles.textCancelar}>Cancel·lar</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              <TextInput
+                style={styles.campText}
+                placeholder="Nom de l'hàbit"
+                value={nouNom}
+                onChangeText={setNouNom}
+              />
+
+              {/* Fila de les hores: inici, i (si n'hi ha) fi */}
+              <View style={styles.filaBotons}>
+                <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('inici')}>
+                  <Text style={styles.textBotoHora}>{etiquetaRellotge('inici', novaHora)}</Text>
+                </Pressable>
+
+                {novaHoraFi === null ? (
+                  // Sense hora de fi: botó per afegir-ne una
+                  <Pressable style={styles.botoAfegirFi} onPress={afegirHoraFi}>
+                    <Text style={styles.textBotoAfegirFi}>+ hora de fi</Text>
+                  </Pressable>
+                ) : (
+                  // Amb hora de fi: el segon rellotge i una ✕ per treure'l
+                  <>
+                    <Text style={styles.guio}>–</Text>
+                    <Pressable style={styles.botoHora} onPress={() => obrirOTancarRellotge('fi')}>
+                      <Text style={styles.textBotoHora}>{etiquetaRellotge('fi', novaHoraFi)}</Text>
+                    </Pressable>
+                    <Pressable style={styles.botoTreureFi} onPress={treureHoraFi}>
+                      <Text style={styles.textBotoTreureFi}>✕</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+
+              {/* Fila dels dies de la setmana: el triat es pinta en lila */}
+              <View style={styles.filaDies}>
+                {DIES_SETMANA.map((dia) => {
+                  const triat = nousDies.includes(dia.numero);
+                  return (
+                    <Pressable
+                      key={dia.numero}
+                      onPress={() => canviarDia(dia.numero)}
+                      style={[styles.botoDia, triat && styles.botoDiaTriat]}
+                    >
+                      <Text style={[styles.textBotoDia, triat && styles.textBotoDiaTriat]}>
+                        {dia.text}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Interruptor de l'avís: cada toc canvia entre activat i desactivat */}
               <Pressable
-                key={dia.numero}
-                onPress={() => canviarDia(dia.numero)}
-                style={[styles.botoDia, triat && styles.botoDiaTriat]}
+                style={[styles.botoAvis, nouAvis && styles.botoAvisActiu]}
+                onPress={() => setNouAvis(!nouAvis)}
               >
-                <Text style={[styles.textBotoDia, triat && styles.textBotoDiaTriat]}>
-                  {dia.text}
+                <Text style={[styles.textBotoAvis, nouAvis && styles.textBotoAvisActiu]}>
+                  {nouAvis ? '🔔 Amb avís' : '🔕 Sense avís'}
                 </Text>
               </Pressable>
-            );
-          })}
-        </View>
 
-        {/* El rellotge només es dibuixa quan n'hi ha un d'obert.
-            key fa que React en creï un de nou en canviar d'inici a fi. */}
-        {rellotgeObert !== null && (
-          <DateTimePicker
-            key={rellotgeObert}
-            value={rellotgeObert === 'inici' ? novaHora : novaHoraFi}
-            mode="time"
-            is24Hour={true}
-            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-            onValueChange={quanCanviaLaHora}
-            onDismiss={() => setRellotgeObert(null)}
-          />
+              {/* El rellotge només es dibuixa quan n'hi ha un d'obert.
+                  key fa que React en creï un de nou en canviar d'inici a fi. */}
+              {rellotgeObert !== null && (
+                <DateTimePicker
+                  key={rellotgeObert}
+                  value={rellotgeObert === 'inici' ? novaHora : novaHoraFi}
+                  mode="time"
+                  is24Hour={true}
+                  display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                  onValueChange={quanCanviaLaHora}
+                  onDismiss={() => setRellotgeObert(null)}
+                />
+              )}
+
+              <Pressable style={styles.botoAfegir} onPress={guardarFormulari}>
+                <Text style={styles.textBotoAfegir}>
+                  {idEditant === null ? 'Afegir' : 'Guardar'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* --- Botons per triar l'ordre --- */}
+            <View style={styles.filaOrdre}>
+              <Text style={styles.textOrdre}>Ordenar:</Text>
+              {OPCIONS_ORDRE.map((opcio) => (
+                <Pressable
+                  key={opcio.valor}
+                  onPress={() => setOrdre(opcio.valor)}
+                  style={[styles.botoOrdre, ordre === opcio.valor && styles.botoOrdreTriat]}
+                >
+                  <Text style={[styles.textBotoOrdre, ordre === opcio.valor && styles.textBotoOrdreTriat]}>
+                    {opcio.text}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* --- Llista de recordatoris, en seccions: "Avui" i "Altres dies" --- */}
+            <SectionList
+              sections={seccions}
+              keyExtractor={(recordatori) => recordatori.id}
+              // El títol de cada secció
+              renderSectionHeader={({ section }) => (
+                <Text style={styles.titolSeccio}>{section.titol}</Text>
+              )}
+              stickySectionHeadersEnabled={false} // que el títol no es quedi enganxat a dalt
+              // Què es mostra quan la llista està buida
+              ListEmptyComponent={
+                dadesCarregades && (
+                  <Text style={styles.textBuit}>
+                    Encara no tens cap hàbit. Afegeix-ne un a dalt!
+                  </Text>
+                )
+              }
+              // Què es mostra sota l'últim element (només si hi ha hàbits)
+              ListFooterComponent={
+                recordatoris.length > 0 && (
+                  <Text style={styles.textAjuda}>Mantén premut un hàbit per editar-lo o esborrar-lo</Text>
+                )
+              }
+              // SectionList també ens diu a quina secció és cada element
+              renderItem={({ item, section }) => {
+                const estaFet = fetsAvui.includes(item.id);
+                const dies = textDies(item);
+                return (
+                  // Tota la targeta és un botó:
+                  // - tocar-la: marca o desmarca (només si toca avui)
+                  // - mantenir-la premuda: menú per editar o esborrar
+                  <Pressable
+                    style={[styles.targeta, !section.esAvui && styles.targetaAltresDies]}
+                    onPress={section.esAvui ? () => canviarCheck(item.id) : undefined}
+                    onLongPress={() => mostrarMenuHabit(item)}
+                  >
+                    <View
+                      style={[
+                        styles.cercle,
+                        estaFet && styles.cercleFet,
+                        !section.esAvui && styles.cercleAltresDies,
+                      ]}
+                    >
+                      {estaFet && <Text style={styles.check}>✓</Text>}
+                    </View>
+                    <View style={styles.columnaNom}>
+                      <Text style={[styles.nom, estaFet && styles.nomFet]}>{item.nom}</Text>
+                      {/* Els dies només surten si l'hàbit no és de cada dia */}
+                      {dies !== '' && <Text style={styles.textDiesTargeta}>{dies}</Text>}
+                    </View>
+                    <Text style={styles.hora}>
+                      {/* La campana ratllada només surt si l'hàbit NO té avís */}
+                      {!teAvis(item) && '🔕 '}
+                      {textHorari(item)}
+                    </Text>
+                  </Pressable>
+                );
+              }}
+            />
+          </>
+        ) : (
+          <Calendari recordatoris={recordatorisComplets} completats={completats} />
         )}
-
-        <Pressable style={styles.botoAfegir} onPress={guardarFormulari}>
-          <Text style={styles.textBotoAfegir}>
-            {idEditant === null ? 'Afegir' : 'Guardar'}
-          </Text>
-        </Pressable>
       </View>
 
-      {/* --- Botons per triar l'ordre --- */}
-      <View style={styles.filaOrdre}>
-        <Text style={styles.textOrdre}>Ordenar:</Text>
-        {OPCIONS_ORDRE.map((opcio) => (
+      {/* --- Barra de pestanyes, a baix de tot --- */}
+      <View style={styles.barraPestanyes}>
+        {PESTANYES.map((opcio) => (
           <Pressable
             key={opcio.valor}
-            onPress={() => setOrdre(opcio.valor)}
-            style={[styles.botoOrdre, ordre === opcio.valor && styles.botoOrdreTriat]}
+            style={styles.botoPestanya}
+            onPress={() => setPestanya(opcio.valor)}
           >
-            <Text style={[styles.textBotoOrdre, ordre === opcio.valor && styles.textBotoOrdreTriat]}>
+            <Text
+              style={[
+                styles.textPestanya,
+                pestanya === opcio.valor && styles.textPestanyaTriada,
+              ]}
+            >
               {opcio.text}
             </Text>
           </Pressable>
         ))}
       </View>
-
-      {/* --- Llista de recordatoris, en seccions: "Avui" i "Altres dies" --- */}
-      <SectionList
-        sections={seccions}
-        keyExtractor={(recordatori) => recordatori.id}
-        // El títol de cada secció
-        renderSectionHeader={({ section }) => (
-          <Text style={styles.titolSeccio}>{section.titol}</Text>
-        )}
-        stickySectionHeadersEnabled={false} // que el títol no es quedi enganxat a dalt
-        // Què es mostra quan la llista està buida
-        ListEmptyComponent={
-          dadesCarregades && (
-            <Text style={styles.textBuit}>
-              Encara no tens cap hàbit. Afegeix-ne un a dalt!
-            </Text>
-          )
-        }
-        // Què es mostra sota l'últim element (només si hi ha hàbits)
-        ListFooterComponent={
-          recordatoris.length > 0 && (
-            <Text style={styles.textAjuda}>Mantén premut un hàbit per editar-lo o esborrar-lo</Text>
-          )
-        }
-        // SectionList també ens diu a quina secció és cada element
-        renderItem={({ item, section }) => {
-          const estaFet = fetsAvui.includes(item.id);
-          const dies = textDies(item);
-          return (
-            // Tota la targeta és un botó:
-            // - tocar-la: marca o desmarca (només si toca avui)
-            // - mantenir-la premuda: menú per editar o esborrar
-            <Pressable
-              style={[styles.targeta, !section.esAvui && styles.targetaAltresDies]}
-              onPress={section.esAvui ? () => canviarCheck(item.id) : undefined}
-              onLongPress={() => mostrarMenuHabit(item)}
-            >
-              <View
-                style={[
-                  styles.cercle,
-                  estaFet && styles.cercleFet,
-                  !section.esAvui && styles.cercleAltresDies,
-                ]}
-              >
-                {estaFet && <Text style={styles.check}>✓</Text>}
-              </View>
-              <View style={styles.columnaNom}>
-                <Text style={[styles.nom, estaFet && styles.nomFet]}>{item.nom}</Text>
-                {/* Els dies només surten si l'hàbit no és de cada dia */}
-                {dies !== '' && <Text style={styles.textDiesTargeta}>{dies}</Text>}
-              </View>
-              <Text style={styles.hora}>{textHorari(item)}</Text>
-            </Pressable>
-          );
-        }}
-      />
 
       <StatusBar style="auto" />
     </View>
@@ -788,8 +887,31 @@ const styles = StyleSheet.create({
   pantalla: {
     flex: 1,
     backgroundColor: '#f5f5f5',
+  },
+  contingut: {
+    flex: 1, // ocupa tot l'espai que deixa la barra de pestanyes
     paddingTop: 60, // espai perquè el títol no quedi sota la barra del mòbil
     paddingHorizontal: 20,
+  },
+  barraPestanyes: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+    paddingBottom: 24, // espai per a la barra de navegació del mòbil
+  },
+  botoPestanya: {
+    flex: 1, // les dues pestanyes ocupen el mateix ample
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  textPestanya: {
+    fontSize: 16,
+    color: '#888',
+  },
+  textPestanyaTriada: {
+    color: '#6c5ce7',
+    fontWeight: 'bold',
   },
   capcalera: {
     flexDirection: 'row',
@@ -1053,6 +1175,26 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase', // en majúscules
     marginTop: 6,
     marginBottom: 8,
+  },
+  botoAvis: {
+    marginTop: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#ddd',
+    alignItems: 'center',
+  },
+  botoAvisActiu: {
+    borderColor: '#6c5ce7',
+    backgroundColor: '#f0edff', // lila molt clar
+  },
+  textBotoAvis: {
+    fontSize: 15,
+    color: '#888',
+  },
+  textBotoAvisActiu: {
+    color: '#6c5ce7',
+    fontWeight: 'bold',
   },
   filaDies: {
     flexDirection: 'row',

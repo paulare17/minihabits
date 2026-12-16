@@ -37,10 +37,36 @@ S'envien recordatoris diaris, es pot vincular a una hora, a un lloc o més. Si n
 - Peces del ninotet editables un cop desbloquejades (pentinat, samarreta, pantalons,
   sabates), amb totes les variants del pack. Es fa des del ✏️ amb fletxes ‹ ›.
   Les peces encara bloquejades surten amb un cadenat i els ⭐ que calen.
+- Notificacions locals (`expo-notifications`):
+  - Cada hàbit té un interruptor 🔔 / 🔕 (per defecte, amb avís). A la targeta surt 🔕
+    només si no té avís.
+  - Avís a l'hora d'inici ("⏰ Nom"). Si té rang, també a l'hora de fi ("⌛ Nom"),
+    i si el rang passa la mitjanit, el de fi és l'endemà.
+  - Si l'hàbit ja està marcat aquell dia, no sona.
+  - Es programen els avisos dels **propers 7 dies** (màxim 60, per l'iPhone), i es
+    tornen a calcular cada cop que s'obre l'app o canvien els hàbits o els checks.
+    Si no s'obre l'app en 7 dies, deixen de sonar.
+  - **Per polir:** a Android, amb la pantalla bloquejada, els avisos poden arribar tard
+    (estalvi d'energia). Amb la pantalla encesa funcionen. L'hora exacta necessita el
+    permís `SCHEDULE_EXACT_ALARM`, que Expo Go no té (caldria una *development build*).
+- Calendari de dies complerts, en una pestanya pròpia:
+  - Barra de pestanyes a baix (📋 Hàbits · 📅 Calendari), feta amb un `useState`
+    (sense paquets de navegació).
+  - Mes en quadrícula (Dl → Dg) amb ‹ › per canviar de mes. Avui té una vora fosca.
+  - **Tots**: cada dia es pinta segons la part d'hàbits complerts:
+    gris (0 %), lila clar (≤ 50 %), lila mitjà (< 100 %), lila fosc (100 %).
+  - **Filtre per hàbit** (fila de botons que llisca): lila fosc = fet, gris = no fet,
+    blanc = no tocava.
+  - Tocant un dia: vora lila i, a sota, "Dimecres 16 de desembre" amb ✓ / ✗ per hàbit.
+    Tornant-lo a tocar s'amaga.
+  - Dies futurs i dies sense hàbits: en blanc i no es poden tocar.
+  - Com es calcula què tocava cada dia: els hàbits que **existeixen ara**, **ja estaven
+    creats** aquell dia (l'`id` és el moment de creació) i **toquen** aquell dia de la
+    setmana. Els hàbits esborrats no surten; si es canvien els dies d'un hàbit, els dies
+    passats es recalculen amb els dies nous.
 
 ## Ara NO
 - Comptes d'usuari
-- Notificacions (més endavant)
 - Botiga (més endavant, amb monedes)
 - Que el ninotet creixi (descartat: el ninotet no creix, només guanya objectes)
 
@@ -48,9 +74,11 @@ S'envien recordatoris diaris, es pot vincular a una hora, a un lloc o més. Si n
 - Monedes i botiga: com que les variants de roba ja són gratis un cop desbloquejada
   la peça, la botiga vendria coses noves (accessoris, l'espasa del pack, fons…).
   Per decidir.
-- Notificacions a l'hora del recordatori (i potser per ubicació)
-- Calendari amb els dies que s'ha complert cada hàbit
-- Gràfics setmanals, mensuals i anuals
+- Polir les notificacions a Android (que arribin a l'hora amb la pantalla bloquejada)
+- Avisos per ubicació (quan arribes a un lloc)
+- Gràfics setmanals, mensuals i anuals (poden reutilitzar `estadistiques.js`)
+- Altres accions sobre hàbits proposades: pausar/arxivar, categories amb color,
+  subtasques, comptador (ex: 8 gots d'aigua)
 
 ## Decisions preses
 
@@ -94,14 +122,29 @@ S'envien recordatoris diaris, es pot vincular a una hora, a un lloc o més. Si n
 ## Tecnologia
 - React Native amb Expo (SDK 58), en **JavaScript** (no TypeScript, per aprendre més fàcil)
 - Dades guardades al mòbil amb `@react-native-async-storage/async-storage`
+- Notificacions locals amb `expo-notifications` (la lògica és a `notificacions.js`)
 - Selector d'hora amb `@react-native-community/datetimepicker`
   (versió 9: fa servir `onValueChange` i `onDismiss`, no `onChange`)
 - Ninotet en PNG senzill amb capes (cos + objectes), amb el component `<Image>`
   (no cal `react-native-svg`)
-- Per provar: Expo Go al mòbil + `npx expo start`
+- Per provar: Expo Go al mòbil + `npx expo start` (o `npx expo start -c` per netejar
+  la memòria cau si alguna cosa no carrega)
+
+### Fitxers del projecte
+- `App.js`: la pantalla principal (hàbits, formulari, ninotet, pestanyes).
+- `Calendari.js`: la pestanya del calendari.
+- `estadistiques.js`: càlculs sobre l'historial, sense pantalla. Aquí hi ha `clauDeData`,
+  l'**única** funció que fa el format de data "AAAA-MM-DD" de tota l'app.
+- `notificacions.js`: preparar, calcular i programar els avisos.
+- `scripts/retallar-ninot.js`: genera les imatges del ninotet i `assets/ninotet/imatges.js`.
 
 ### Notes
 - Paquets nous sempre amb `npx expo install`, que tria versions compatibles amb Expo.
 - No executar `npm audit fix --force`: pot trencar les versions d'Expo.
-- Windows: es va haver de permetre scripts a PowerShell
-  (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`) perquè `npx` funcionés.
+- Windows: cal permetre scripts a PowerShell perquè `npx` funcioni:
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (comprovar amb
+  `Get-ExecutionPolicy -Scope CurrentUser`, ha de dir RemoteSigned).
+- Notificacions (`expo-notifications`): a Expo Go només funcionen les **locals**
+  (els `WARN` sobre *push* al terminal són normals). A Expo Go (Android) crear el canal
+  pot fallar per un error intern d'Expo Go; per això va en un `try` a part i, si falla,
+  s'usa el canal per defecte.
